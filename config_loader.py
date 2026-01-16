@@ -15,8 +15,8 @@ from typing import Any, Dict
 def load_settings() -> Dict[str, Any]:
     """Load settings from `config/settings.json`.
 
-    If the file is missing or invalid, a very small default is returned.
-    This default is intentionally tied to the outdated endpoint.
+    If the file is missing or invalid, a small default is returned that
+    points to the current file content endpoint.
     """
 
     config_path = Path(__file__).resolve().parent / "config" / "settings.json"
@@ -24,11 +24,7 @@ def load_settings() -> Dict[str, Any]:
     try:
         with config_path.open("r", encoding="utf-8") as f:
             return json.load(f)
-    except FileNotFoundError:
+    except (FileNotFoundError, json.JSONDecodeError):
         return {
-            "file_content_endpoint": "https://api.example.com/v1/files/{file_id}/retrieve_content",
-        }
-    except json.JSONDecodeError:
-        return {
-            "file_content_endpoint": "https://api.example.com/v1/files/{file_id}/retrieve_content",
+            "file_content_endpoint": "https://api.example.com/v1/files/{file_id}/content",
         }
