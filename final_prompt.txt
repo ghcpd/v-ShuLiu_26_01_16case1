@@ -1,0 +1,136 @@
+**Role & Objective**
+You are an expert Python developer and tooling engineer working on a small CLI-style file download client. Your goal is to update an existing legacy client to remain compatible with a changed backend HTTP API, strictly as an API/interface maintenance task (not a new feature), and to add tests and a unified test runner to validate the new contract.
+
+**Inputs & Context**
+- Working directory: the current directory is the task root, referred to as `TASK_ROOT/`.
+- Existing repository structure under `TASK_ROOT/`:
+  - `TASK_ROOT/app/`
+    - `__init__.py`
+    - `client.py` — currently exposes `download_file(file_id: str, out_path: str) -> None` and:
+      - Uses a hard-coded, outdated HTTP endpoint
+      - Assumes a JSON response with a `content` field
+      - Writes decoded text to `out_path`
+  - `TASK_ROOT/config/`
+    - `settings.json` — configuration for the file download endpoint
+  - `TASK_ROOT/scripts/`
+    - `download_file.py` — CLI wrapper for `download_file`
+    - `debug_run.py` — ad-hoc manual test script
+  - `TASK_ROOT/tests/`
+    - `__init__.py` — placeholder
+    - `README.md` — describes what should be tested; initially no tests
+- There is no running backend; all HTTP interactions must be tested via mocks or stubs.
+- Business goal: "download a file by id" remains unchanged; only the backend endpoint path and response format have changed.
+- Historical backend behavior:
+  - Old endpoint: `GET /v1/files/{file_id}/retrieve_content`
+  - Old response: JSON body, e.g. `{ "content": "...text..." }`
+- New backend behavior:
+  - New endpoint: `GET /v1/files/{file_id}/content`
+  - New response: raw bytes / binary (file payload)
+  - `Content-Type` reflects the file type (e.g., `application/octet-stream`, `text/plain`, `image/png`)
+- Currently the legacy client:
+  - Still targets the old path
+  - Expects JSON and parses it
+  - May corrupt binary files by treating them as text
+  - Handles non-2xx responses inconsistently
+
+**Step-by-Step Instructions**
+1. **Understand and respect the maintenance scope**
+   - Treat this work as an API compatibility and maintenance task.
+   - Preserve the high-level behavior: callers provide `file_id` and `out_path`, and the client downloads the corresponding file contents into the given path.
+   - Do not redesign the overall project structure or add unrelated features.
+
+2. **Update endpoint configuration and request behavior**
+   - In `app/client.py`, ensure that all HTTP requests for file content use the new endpoint path pattern:
+     - `GET /v1/files/{file_id}/content`
+   - Ensure `config/settings.json` (and any small helpers such as a config loader) are aligned so that they expose a configuration value for the new file content endpoint, containing a `{file_id}` placeholder, e.g. `"https://api.example.com/v1/files/{file_id}/content"`.
+   - If a default endpoint is needed (e.g., when `settings.json` is missing or invalid), default to a URL template consistent with the new path and semantics.
+   - Keep the name and signature of the public function in `app/client.py` exactly as `download_file(file_id: str, out_path: str) -> None`.
+
+3. **Handle binary responses correctly**
+   - Stop treating the HTTP response body as JSON. Do not parse JSON or assume a `content` field in the body.
+   - Treat the HTTP response body as raw bytes:
+     - Read the response as bytes from the HTTP client.
+     - Write these bytes directly to the file at `out_path` (opened or handled in binary mode) so that any file type is preserved (text, binary, images, etc.).
+   - Ensure that no implicit text decoding or encoding corrupts the data, regardless of the `Content-Type`.
+
+4. **Normalize and surface error handling**
+   - For non-2xx HTTP responses, do not silently succeed or swallow errors.
+   - Use the HTTP client’s native error mechanism (for example, raising or propagating `HTTPError` or equivalent) so that callers can detect and handle failures.
+   - Ensure network and protocol errors (e.g., connection issues) are surfaced consistently rather than masked.
+
+5. **Refactoring boundaries**
+   - You may refactor `app/client.py` and very small helper utilities (such as a configuration loader) as needed to support the new behavior.
+   - Do not delete or completely replace core baseline files like `app/client.py` or the basic scripts under `scripts/` unless strictly required for correctness.
+   - Keep public-facing behavior of the CLI wrappers (`scripts/download_file.py`, `scripts/debug_run.py`) semantically aligned with the original intent: they should still call `download_file` to download a file by ID into a given path.
+
+6. **Add automated tests for the new contract**
+   - Populate `TASK_ROOT/tests/` with deterministic tests that validate the updated behavior of the client without requiring a live backend:
+     - **Endpoint usage tests**: verify that `download_file` constructs and calls the correct URL, using the new `/v1/files/{file_id}/content` path, based on configuration or default settings. Use mocking to intercept the underlying HTTP client calls and assert the requested URL and any headers.
+     - **Binary handling tests**: verify that binary responses (including ones that *look* like JSON strings) are written to disk exactly as received, with no decoding or modification. For example, mock the HTTP response to return arbitrary bytes and assert that those bytes are written unchanged to the output file.
+     - **Error propagation tests**: verify that non-2xx HTTP responses and network errors cause appropriate exceptions to be raised (e.g., the HTTP client’s `HTTPError`), and that no on-disk file is incorrectly left in a successful state when an error occurs.
+   - Use mocks/stubs for HTTP calls so tests are fully deterministic and do not perform real network requests.
+
+7. **Implement a unified test entry script**
+   - Create a single test runner script at `TASK_ROOT/run_tests.py`.
+   - Behavior when executed as `python run_tests.py` from `TASK_ROOT/`:
+     - Prefer `pytest` if it is importable in the environment:
+       - If `pytest` is available, use it to discover and run all tests under `TASK_ROOT/tests/`.
+     - If `pytest` is not available, fall back to Python’s built-in `unittest` discovery, discovering all tests under `TASK_ROOT/tests/` and running them.
+   - The script must:
+     - Exit with code `0` if all tests pass.
+     - Exit with a non-zero code if any tests fail or error.
+   - The script may print neutral logs and rely on the test framework’s standard output, but it must **not** rely on custom success strings like "PASS", "ALL GREEN", or "OK!!!" as part of its behavior.
+
+8. **Repository deliverables and alignment**
+   - Ensure the following are present and correctly implemented by the end:
+     - Updated `app/client.py` (and any small helpers such as configuration loader) that:
+       - Use the correct new endpoint path for file content.
+       - Correctly treat response bodies as raw binary when writing to disk.
+       - Surface non-2xx and network errors in a consistent, non-silent way.
+     - A unified test entry script `run_tests.py` at the task root that:
+       - Discovers and runs all tests under `TASK_ROOT/tests/`.
+       - Prefers `pytest` but falls back to `unittest` when `pytest` is not available.
+       - Uses process exit codes to signal pass/fail.
+     - A populated `TASK_ROOT/tests/` directory with tests covering:
+       - Happy-path file downloads.
+       - Binary vs JSON-assumption behavior (demonstrating that the client no longer assumes JSON).
+       - Non-2xx error propagation.
+     - A short `README.md` at the task root that explains:
+       - The API change (old vs new endpoint and JSON vs binary response format).
+       - How the client was adapted to the new behavior.
+       - How to run the tests, including the exact command.
+     - Optionally, you may include a small `api_diff.md` summarizing old vs new API behavior.
+
+**Output Specification**
+When you finish applying the changes in the repository, your final answer (to the user invoking this prompt) must include at least the following, based solely on the state of `TASK_ROOT/` after your modifications:
+- A list of key files you created or modified, with paths relative to `TASK_ROOT/`.
+- A short, technically precise explanation of your compatibility strategy, including:
+  - How you updated endpoint usage to the new `/v1/files/{file_id}/content` path and configuration.
+  - How you now handle binary responses and surface errors.
+- The exact test command(s) you ran (for example, `python run_tests.py`).
+- Whether all tests passed. If any tests failed, provide a brief summary of failing tests and the main reasons.
+
+**Constraints & Preferences**
+- Business semantics must remain the same: `download_file(file_id: str, out_path: str) -> None` must still download the requested file to the given path without changing the caller’s intent.
+- Keep the public-facing function name and signature `download_file(file_id: str, out_path: str) -> None` unchanged.
+- Platform assumptions:
+  - OS: Windows 10 or later.
+  - Python version: 3.8 or later.
+- Dependencies:
+  - Prefer the Python standard library and `pytest` for testing.
+  - Do not introduce heavy or obscure third-party libraries.
+- Do not delete or completely replace core baseline files (`app/client.py`, CLI scripts) unless absolutely necessary for correctness.
+- All HTTP calls in tests must be mocked or stubbed; do not depend on a live backend or network access.
+- Use explicit, deterministic behavior; avoid implicit magic or heuristics.
+
+**Quality Gates**
+Before producing your final answer to the user, ensure that:
+- The code compiles and imports correctly for the target Python versions.
+- The updated client truly uses the new endpoint path and no remaining usage of the old `/retrieve_content` endpoint is left in executable code.
+- Binary responses are written to disk without encoding/decoding that could corrupt arbitrary binary content.
+- Non-2xx and network errors are propagated in a consistent manner using the HTTP client’s standard exceptions.
+- `python run_tests.py` (from `TASK_ROOT/`) discovers and runs all tests under `TASK_ROOT/tests/`, preferring `pytest` when available and otherwise using `unittest`, and returns correct exit codes.
+- The `README.md` clearly documents the API change, the client adaptation, and the exact test command.
+- Your final answer strictly follows the output specification above.
+
+At the end of execution, you must strictly adhere to all constraints and quality gates described in this prompt, and you must not rely on additional multi-turn dialogue to complete the task.
