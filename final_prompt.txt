@@ -1,0 +1,189 @@
+1. **Role & Objective**
+You are an expert AI programming assistant (using GPT-5.1) working in a small Python codebase. Your objective is, in a single turn, to update an existing legacy file download client to match a changed backend API while preserving business semantics and maintaining interface compatibility. You must modify code, add tests, and provide a unified test runner so that the client correctly downloads files by ID using the new endpoint and binary response format.
+
+2. **Inputs & Context**
+- You are working in a repository whose root is referred to as `TASK_ROOT/`.
+- Repository structure (simplified):
+  - `TASK_ROOT/app/`
+    - `__init__.py`
+    - `client.py` — exposes `download_file(file_id: str, out_path: str) -> None`.
+  - `TASK_ROOT/config/`
+    - `settings.json` — configuration for the file download endpoint.
+  - `TASK_ROOT/scripts/`
+    - `download_file.py` — CLI wrapper for `download_file`.
+    - `debug_run.py` — ad-hoc manual test script.
+  - `TASK_ROOT/tests/`
+    - `__init__.py` — placeholder.
+    - `README.md` — describes what should be tested; initially contains no tests.
+- There is **no running backend** available. All HTTP interactions must be mocked or stubbed in tests; do not attempt real network calls.
+- Business goal: "download a file by id" remains unchanged; only the backend API contract (endpoint path and response format) has changed.
+- Legacy backend behavior:
+  - Old endpoint: `GET /v1/files/{file_id}/retrieve_content`.
+  - Old response: JSON body, e.g., `{ "content": "...text..." }`.
+- New backend behavior:
+  - New endpoint: `GET /v1/files/{file_id}/content`.
+  - New response: **raw bytes / binary** payload.
+  - `Content-Type` reflects the file type (e.g., `application/octet-stream`, `text/plain`, `image/png`).
+- Current legacy client issues:
+  - Still targets the old endpoint path.
+  - Expects JSON and parses it.
+  - May corrupt files by treating binary content as text.
+  - Handles non-2xx responses inconsistently (may swallow or obscure errors).
+
+3. **Step-by-Step Instructions**
+
+3.1 Repository Analysis
+- Inspect `app/client.py` to understand how `download_file(file_id: str, out_path: str) -> None` currently:
+  - Constructs the request URL (likely hard-coded to the legacy endpoint).
+  - Invokes the HTTP client (e.g., `urllib.request` or equivalent).
+  - Parses the response (JSON with a `content` field) and writes to `out_path`.
+- Inspect `config/settings.json` and any config loaders (e.g., `config_loader.py` if present) to see how the endpoint is configured and what defaults are used.
+- Inspect `scripts/download_file.py` and `scripts/debug_run.py` to understand how callers invoke `download_file` and what assumptions they make.
+- Inspect `tests/README.md` to see the intended test coverage and any hints about testing strategy.
+
+3.2 Update Endpoint and Request Behavior
+- Update `app/client.py` so that `download_file` no longer uses the hard-coded legacy endpoint.
+- Ensure `download_file` now targets the **new** endpoint path:
+  - `GET /v1/files/{file_id}/content`.
+- Introduce or update configuration usage so that the endpoint URL is obtained from `config/settings.json`, using a template string such as:
+  - `"https://api.example.com/v1/files/{file_id}/content"`.
+- Ensure this endpoint template contains a `{file_id}` placeholder that is safely substituted with the actual `file_id` argument.
+- If any helper exists to load settings (for example, a function like `load_settings()` in `config_loader.py`), adjust it so that:
+  - It reads `config/settings.json` from `TASK_ROOT/config/`.
+  - On missing or invalid configuration, it returns a default that matches the **new** API contract: endpoint path `/v1/files/{file_id}/content`.
+- Keep the public interface `download_file(file_id: str, out_path: str) -> None` unchanged; do not require new parameters from callers.
+
+3.3 Handle Binary Responses Correctly
+- Change the implementation of `download_file` so that it treats the HTTP response as **raw bytes** instead of JSON.
+- When performing the HTTP request (e.g., using `urllib.request.urlopen` or equivalent):
+  - Read the response body as bytes (e.g., `resp.read()` returning `bytes`).
+  - Do **not** call JSON parsers (`json.loads`) or decode bytes as text for general file content.
+- Write the raw bytes directly to the output file path `out_path` using a binary-safe method (for example, via `Path(out_path).write_bytes(content)` or equivalent), ensuring that arbitrary binary content (like images or non-UTF-8 data) is not corrupted.
+- Do not attempt to infer or transform character encoding for arbitrary files; the client should preserve byte-for-byte fidelity.
+
+3.4 Normalize Error Handling
+- Ensure that for non-2xx HTTP responses, errors are propagated clearly to the caller instead of being swallowed.
+- If using `urllib.request.urlopen` or a similar API that raises `HTTPError` on non-2xx status codes:
+  - Do **not** catch and silently ignore or wrap `HTTPError` in a way that hides status codes or messages.
+  - Allow these exceptions to propagate to the caller so that scripts and tests can observe them.
+- If you must handle errors, re-raise them with original status code and message preserved; do not convert them into generic error strings without structured information.
+
+3.5 Maintain and Align Configuration
+- Ensure `config/settings.json` contains a field for the file content endpoint, for example:
+  - `"file_content_endpoint": "https://api.example.com/v1/files/{file_id}/content"`.
+- Ensure any config loader (e.g., `config_loader.py`) returns a dictionary with a `"file_content_endpoint"` key.
+- Provide sensible defaults in the loader such that, if `settings.json` is missing or malformed, it still uses the new `/content` endpoint template.
+- Confirm that `app/client.py` consumes this configuration rather than hard-coding URLs.
+
+3.6 Add Automated Tests for the New Contract
+- Under `TASK_ROOT/tests/`, add deterministic tests (using `pytest` or `unittest`) that:
+  - **Do not** make real network calls; instead, mock/stub HTTP interactions.
+
+3.6.1 Tests for Endpoint/Path Usage
+- Add tests that verify `download_file` uses the correct new endpoint path.
+- Strategy:
+  - Mock the HTTP layer used by `download_file` (for example, monkeypatch or `unittest.mock.patch` around `urllib.request.urlopen`).
+  - Configure the mock to capture the requested URL.
+  - Call `download_file("example-id", some_temp_out_path)`.
+  - Assert that the constructed request URL matches the expected pattern, e.g., `.../v1/files/example-id/content`.
+  - Optionally verify that the Authorization header is added correctly if such support exists (only if this is part of the existing behavior).
+
+3.6.2 Tests for Binary vs JSON Assumptions
+- Add tests to ensure the client does **not** assume JSON and does not decode binary content as text.
+- Strategy:
+  - Mock the HTTP call to return a response object whose `read()` method returns arbitrary binary data (e.g., bytes that are not valid UTF-8 or include bytes typical for binary formats like PNG).
+  - Call `download_file` and then read back the bytes from `out_path`.
+  - Assert that the bytes written to disk exactly match the mocked bytes, with no modification, decoding, or JSON parsing.
+
+3.6.3 Tests for Non-2xx Error Propagation
+- Add tests that validate proper error propagation when the HTTP client encounters non-2xx responses.
+- Strategy:
+  - Mock the HTTP layer so that the call raises an `urllib.error.HTTPError` (or your HTTP client's equivalent) with a specific status code (e.g., 404) and message (e.g., "Not Found").
+  - Call `download_file` and assert that the same type of exception is raised and not swallowed.
+  - Verify that the status code and message are preserved in the raised exception.
+
+3.6.4 Tests for Configuration Defaults
+- If you implement or use a configuration loader utility (e.g., `load_settings()`):
+  - Add tests that simulate missing `config/settings.json` and invalid JSON contents.
+  - Ensure that in these cases the loader returns a default configuration where `"file_content_endpoint"` points to the new `/content` endpoint.
+
+3.7 Provide a Unified Test Entry Script
+- Create a single test entry script at `TASK_ROOT/run_tests.py`.
+- Implement behavior such that when running `python run_tests.py` from `TASK_ROOT/`:
+  - The script first **tries** to import `pytest`.
+  - If `pytest` is importable:
+    - Execute the tests using `pytest`, discovering tests under `TASK_ROOT/tests/`.
+  - If `pytest` is **not** available:
+    - Fall back to the Python standard library `unittest` test discovery.
+    - Discover tests under `TASK_ROOT/tests/` and run them via `unittest.TextTestRunner` or equivalent.
+  - The script must exit with code `0` if all tests pass and a non-zero exit code if any tests fail.
+  - The script may print neutral log output but must **not** rely on custom strings like "PASS", "ALL GREEN", or "OK!!!" to indicate success; success/failure should be determined solely by the exit code and underlying test framework output.
+
+3.8 Documentation and Optional API Diff
+- Ensure there is a short `README.md` under `TASK_ROOT/` that explains:
+  - The API change: old vs new endpoint and JSON vs binary response.
+  - How the client was adapted (endpoint change, binary-safe handling, and error propagation behavior).
+  - How to run the tests, including the exact command `python run_tests.py` from `TASK_ROOT/`.
+- Optionally, create a small `api_diff.md` file summarizing old vs new API behavior (endpoints, methods, response formats, and error handling).
+
+4. **Output Specification**
+- After applying all changes, the repository must contain at minimum:
+  - Updated `app/client.py` (and any small helpers) such that:
+    - It uses the correct `/v1/files/{file_id}/content` endpoint path via configuration.
+    - It reads response bodies as raw bytes and writes them directly to `out_path` without JSON parsing.
+    - It consistently surfaces HTTP errors (e.g., `HTTPError`) instead of swallowing them.
+  - A unified test entry script `run_tests.py` at `TASK_ROOT/` that:
+    - Discovers and runs all tests in `TASK_ROOT/tests/`.
+    - Prefers `pytest` when available, otherwise falls back to `unittest`.
+    - Uses exit codes to signal pass/fail (0 for success, non-zero for failure).
+  - A populated `TASK_ROOT/tests/` directory with automated tests covering:
+    - Happy-path downloads using the updated endpoint.
+    - Binary vs JSON assumptions (verifying raw bytes are preserved).
+    - Non-2xx error propagation via the HTTP client exceptions.
+  - A `README.md` at `TASK_ROOT/` that documents:
+    - The API change (old vs new endpoint and JSON vs binary behavior).
+    - How the client was adapted.
+    - How to run the tests with the exact command `python run_tests.py`.
+  - Optionally, an `api_diff.md` summarizing old vs new API semantics.
+- In your final answer to the user (outside of this prompt, not as part of the code), ensure you can report at least:
+  - A list of key files created or modified, with paths relative to `TASK_ROOT/`.
+  - A concise explanation of your compatibility strategy:
+    - How you updated the endpoint usage.
+    - How you handle binary responses and errors.
+  - The exact test command(s) you ran (e.g., `python run_tests.py`).
+  - Whether all tests passed, and if not, a brief summary of failing tests and the main reasons.
+
+5. **Constraints & Preferences**
+- Treat this strictly as an **API change / interface compatibility maintenance** task, not a new feature.
+- Preserve business semantics:
+  - `download_file` must still download the requested file to the given path; caller intent must remain unchanged.
+- Keep the public-facing function name and signature in `app/client.py`:
+  - `download_file(file_id: str, out_path: str) -> None`.
+- You may refactor `app/client.py` and small helper modules (such as configuration loaders), but do **not** redesign the entire project or add unrelated features.
+- Do not delete or completely replace core baseline files (`app/client.py`, existing scripts) unless strictly required to achieve compatibility.
+- Environment assumptions:
+  - OS: Windows 10+.
+  - Python: 3.8+.
+- Dependencies:
+  - Prefer Python standard library and `pytest` for testing.
+  - Do **not** introduce heavy or obscure third-party libraries. If additional dependencies are truly necessary, they must be lightweight and justified.
+- There is no actual backend available; all network behavior must be validated with mocks/stubs in tests.
+- Use angle-bracket placeholders (e.g., `<API_KEY>`, `<DATA_PATH>`) if you need to refer to environment-specific values.
+
+6. **Quality Gates**
+- Ensure the final solution is **single-turn completable** and does not depend on further dialogue.
+- Verify that:
+  - `python run_tests.py` executed from `TASK_ROOT/` discovers and runs all tests under `TASK_ROOT/tests/`.
+  - All tests pass (exit code 0). If you intentionally leave failing tests, the failures must be attributable to clear, documented reasons tied to the requirements.
+  - `download_file` correctly forms the `/v1/files/{file_id}/content` URL using configuration and handles arbitrary binary payloads without corruption.
+  - Non-2xx HTTP responses result in visible, structured exceptions (e.g., `HTTPError`) that preserve status codes and messages.
+  - No test or implementation code expects or parses JSON for the file payload.
+- Confirm that the README instructions allow another engineer to understand the API change, how the client was updated, and how to run the test suite without additional clarification.
+
+7. **Critical Compliance Instructions (High Priority)**
+- Do not assume the presence of a live backend; always mock network calls in tests.
+- Do not change the public function signature `download_file(file_id: str, out_path: str) -> None`.
+- Do not redesign the project or introduce heavy/unnecessary third-party libraries; rely on the standard library and `pytest` for tests.
+- Ensure binary responses are never treated as JSON or decoded as text for the purpose of writing file content; always preserve raw bytes.
+- Ensure HTTP errors for non-2xx responses are not swallowed and are observable by callers and tests.
+- Ensure that running `python run_tests.py` from `TASK_ROOT/` is sufficient to execute all automated tests and that the exit code alone determines success or failure.

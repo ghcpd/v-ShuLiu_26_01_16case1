@@ -1,7 +1,7 @@
 """Ad-hoc debug script for manual testing.
 
 This is not a formal test. It exists to show how engineers have been
-interacting with the client in practice.
+interacting with the client in practice (updated API: `/content` returns raw bytes).
 """
 
 from pathlib import Path

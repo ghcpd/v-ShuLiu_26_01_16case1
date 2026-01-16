@@ -1,10 +1,14 @@
-This `tests/` directory is intentionally mostly empty in the baseline.
+This `tests/` directory now contains automated tests for the updated download client.
 
-As the solving model, you are expected to add tests here that cover:
+Covered scenarios:
 
-- Successful downloads using the updated endpoint
-- Correct handling of binary vs JSON responses
-- Proper propagation of non-2xx HTTP errors
+- **Endpoint usage**: `download_file` uses `/v1/files/{file_id}/content` (mocked HTTP)
+- **Binary handling**: raw bytes are written without JSON parsing or decoding
+- **Error propagation**: `urllib.error.HTTPError` bubbles up on non-2xx responses
+- **Config defaults**: `config_loader.load_settings` falls back to the new `/content` endpoint when config is missing/invalid
 
-Tests must be runnable via a unified test entry script at the task root
-(e.g. `python run_tests.py`), as described in the task prompt.
+Run all tests from the repository root:
+
+```bash
+python run_tests.py
+```
