@@ -1,4 +1,4 @@
-"""CLI wrapper for the legacy file download client.
+"""CLI wrapper for the file download client (updated API).
 
 This script is intentionally simple and slightly under-documented. It is
 part of the baseline and may be adjusted by the solving model as needed,
@@ -12,7 +12,7 @@ from app.client import download_file
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Download a file by id using the legacy client.")
+    parser = argparse.ArgumentParser(description="Download a file by id using the updated client.")
     parser.add_argument("file_id", help="ID of the file to download")
     parser.add_argument("out_path", help="Where to write the downloaded file")
     parser.add_argument("--token", help="Optional bearer token", default=None)

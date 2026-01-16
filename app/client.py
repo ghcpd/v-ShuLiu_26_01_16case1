@@ -1,51 +1,55 @@
-"""Legacy file download client.
+"""File download client for the updated API.
 
-This module currently uses an outdated HTTP endpoint and assumes
-that the server returns JSON with a `content` field. The task
-prompt describes how the backend has changed.
+This module has been updated to work with the new backend API that returns
+raw binary content instead of JSON-wrapped text.
 
-Your job (as the solving model) will be to update this client to
-match the new API contract, add tests, and provide a unified test
-runner. Do NOT fix this file now; it is deliberately imperfect.
+Changes from the legacy version:
+- Updated endpoint path from `/v1/files/{file_id}/retrieve_content`
+  to `/v1/files/{file_id}/content`
+- Now handles binary responses directly instead of parsing JSON
+- Properly propagates HTTP errors instead of silently failing
 """
 
 from pathlib import Path
 from typing import Optional
-import json
 import urllib.request
+import urllib.error
 
-from ..config_loader import load_settings  # type: ignore[import]
+from config_loader import load_settings
 
 
 def _get_endpoint_from_settings() -> str:
     """Return the file content endpoint from settings.json.
 
-    For now, this simply reads a hard-coded key. The current value is
-    expected to point to an outdated endpoint like
-    `/v1/files/{file_id}/retrieve_content`.
+    Returns the configured endpoint URL template for downloading file content.
+    The endpoint should contain a `{file_id}` placeholder.
     """
-
     settings = load_settings()
     endpoint = settings.get("file_content_endpoint")
     if not endpoint:
-        # Extremely naive default, intentionally brittle
-        return "https://api.example.com/v1/files/{file_id}/retrieve_content"
+        # Default to the new endpoint if not configured
+        return "https://api.example.com/v1/files/{file_id}/content"
     return str(endpoint)
 
 
 def download_file(file_id: str, out_path: str, *, token: Optional[str] = None) -> None:
     """Download a file by ID and write its content to ``out_path``.
 
-    Current (buggy) behavior:
-    - Builds a URL using an outdated endpoint pattern.
-    - Issues a GET request and assumes the response body is JSON
-      with a `content` field containing text.
-    - Writes the decoded text to the target file.
+    Updated behavior:
+    - Uses the new endpoint path `/v1/files/{file_id}/content`
+    - Handles raw binary responses (no JSON parsing)
+    - Writes bytes directly to the output file
+    - Propagates HTTP errors for non-2xx responses
 
-    The backend has since changed to return raw bytes from a different
-    path, but this implementation has not been updated yet.
+    Args:
+        file_id: The unique identifier for the file to download
+        out_path: Path where the downloaded file should be written
+        token: Optional bearer token for authentication
+
+    Raises:
+        urllib.error.HTTPError: For non-2xx HTTP responses
+        urllib.error.URLError: For network/connection errors
     """
-
     endpoint_template = _get_endpoint_from_settings()
     url = endpoint_template.replace("{file_id}", file_id)
 
@@ -53,15 +57,10 @@ def download_file(file_id: str, out_path: str, *, token: Optional[str] = None) -
     if token:
         request.add_header("Authorization", f"Bearer {token}")
 
+    # Open the URL and handle errors properly
     with urllib.request.urlopen(request) as resp:  # nosec: B310 - intentionally simple
-        # BUG: assumes JSON response with a `content` field.
-        data = resp.read().decode("utf-8")
-        try:
-            payload = json.loads(data)
-        except json.JSONDecodeError:
-            # Silent fallback that just writes decoded text; this is
-            # part of the intentional bad behavior.
-            payload = {"content": data}
+        # Read raw binary content from the response
+        content = resp.read()
 
-    content = payload.get("content", "")
-    Path(out_path).write_text(content, encoding="utf-8")
+    # Write binary content directly to the output file
+    Path(out_path).write_bytes(content)
